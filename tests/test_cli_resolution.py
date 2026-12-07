@@ -35,6 +35,25 @@ def test_resolve_session_delegates_to_nexus(monkeypatch):
     assert cli.resolve_session(_ns()) == "auto"
 
 
+def test_ambiguous_session_prints_error_before_brief_list(monkeypatch, capsys):
+    rows = [
+        {"id": "123-aaaa", "status": "ready", "pid": 123, "port": 5000, "input_path": r"C:\bins\a.dll"},
+        {"id": "45678-bbbb", "status": "ready", "pid": 45678, "port": 5001, "input_path": r"C:\bins\b.dll"},
+    ]
+
+    def fake_resolve(*, session, idb):
+        raise IdbError(cli.AMBIGUOUS, "2 registered databases; use -s <record-id> or --idb <path>", rows)
+
+    monkeypatch.setattr(cli.nexus, "resolve_target", fake_resolve)
+    assert cli.main(["funcs"]) == 4
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        "idb: AMBIGUOUS: 2 registered databases; use -s <record-id> or --idb <path>",
+        r"  123-aaaa    C:\bins\a.dll",
+        r"  45678-bbbb  C:\bins\b.dll",
+    ]
+
+
 def test_sessions_paginates_discovered_rows(monkeypatch, capsys):
     rows = [
         {

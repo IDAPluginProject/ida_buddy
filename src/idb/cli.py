@@ -559,8 +559,11 @@ def resolve_session(ns):
         return nexus.resolve_target(session=ns.session, idb=ns.idb)
     except IdbError as exc:
         if exc.code == AMBIGUOUS and isinstance(exc.data, list):
-            print(fmt_sessions.format_sessions(exc.data))
-            raise IdbError(exc.code, exc.message) from exc
+            raise IdbError(
+                exc.code,
+                exc.message,
+                fmt_sessions.format_sessions_brief(exc.data),
+            ) from exc
         raise
 
 
