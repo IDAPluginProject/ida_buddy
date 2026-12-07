@@ -162,3 +162,62 @@ def test_execution_result_bytes_round_trip():
     decoded = nexus.envelope_from_execution({"result": wire})
     assert decoded["result"]["bytes"] == b"\x00\x90MZ"
     assert decoded["result"]["rows"][0]["raw"] == b"\xff"
+
+
+def test_open_handle_unleased_path_uses_spawn_false_then_falls_back(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    class FakeNoInstance(Exception):
+        pass
+
+    class FakeConnError(Exception):
+        pass
+
+    class FakeOptions:
+        def __init__(self, **kw):
+            self.kw = kw
+
+    class FakeHandle:
+        @staticmethod
+        def open(path, *, options):
+            calls.append(("open", path, options.kw))
+            if options.kw.get("spawn") is False and path == "/cold.exe":
+                raise FakeNoInstance(path)
+            return ("opened", path, options.kw)
+
+        @staticmethod
+        def attach(entry, **kw):
+            calls.append(("attach", entry, kw))
+            return ("attached", entry, kw)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_nexus",
+        types.SimpleNamespace(
+            DatabaseHandle=FakeHandle,
+            DatabaseOpenOptions=FakeOptions,
+            NexusConnectionError=FakeConnError,
+            NoDatabaseInstanceError=FakeNoInstance,
+        ),
+    )
+
+    # Already-live path hits spawn=False, lease=False in one call
+    res = nexus.open_handle("/warm.exe", timeout=30.0, lease=False)
+    assert res == ("opened", "/warm.exe", {"startup_timeout": 30.0, "spawn": False, "lease": False})
+
+    # Cold path gets NoDatabaseInstanceError and falls back to leased spawn with linger
+    calls.clear()
+    res = nexus.open_handle("/cold.exe", timeout=30.0, linger=123.0, lease=False)
+    assert len(calls) == 2
+    assert calls[0] == ("open", "/cold.exe", {"startup_timeout": 30.0, "spawn": False, "lease": False})
+    assert calls[1] == ("open", "/cold.exe", {"startup_timeout": 30.0, "new_database": False, "keepalive": 123.0})
+    assert res == ("opened", "/cold.exe", {"startup_timeout": 30.0, "new_database": False, "keepalive": 123.0})
+
+    # Live DatabaseInstance attaches directly with lease=False (no keepalive)
+    entry = object()
+    calls.clear()
+    res = nexus.open_handle(entry, timeout=30.0, lease=False)
+    assert res == ("attached", entry, {"lease": False})

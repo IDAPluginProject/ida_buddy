@@ -13,7 +13,10 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from typing import Any
 
 from idb import __version__, protocol
 from idb.errors import AMBIGUOUS, NO_SESSION, IdbError
@@ -210,20 +213,37 @@ def find_registered(path: str):
 
 
 def open_handle(selection, *, timeout: float, fresh: bool = False,
-                linger: float = WORKER_LINGER):
+                linger: float = WORKER_LINGER, lease: bool = True):
     """Open one official handle; the caller owns and must close it.
 
     A str selection is a path for ``idb open``/``--idb`` — it may spawn a
     worker.  A DatabaseInstance attaches to exactly that instance: no path
     re-resolution, no GUI preference, no chance of spawning a lookalike.
+    When ``lease=False`` (one-shot CLI calls), attach without opening an SSE
+    lease socket or monitor thread, and try ``spawn=False`` first on path
+    targets so already-running workers skip ``probe_database_state``; fall back
+    to a leased spawn if no instance owns the path yet.
     """
     from ida_nexus import (
         DatabaseHandle,
         DatabaseOpenOptions,
         NexusConnectionError,
+        NoDatabaseInstanceError,
     )
 
     if isinstance(selection, str):
+        if not lease and not fresh:
+            try:
+                return DatabaseHandle.open(
+                    selection,
+                    options=DatabaseOpenOptions(
+                        startup_timeout=timeout,
+                        spawn=False,
+                        lease=False,
+                    ),
+                )
+            except NoDatabaseInstanceError:
+                pass
         return DatabaseHandle.open(
             selection,
             options=DatabaseOpenOptions(
@@ -233,6 +253,8 @@ def open_handle(selection, *, timeout: float, fresh: bool = False,
             ),
         )
     try:
+        if not lease:
+            return DatabaseHandle.attach(selection, lease=False)
         return DatabaseHandle.attach(selection, keepalive=linger)
     except NexusConnectionError as exc:
         raise IdbError(
@@ -274,13 +296,14 @@ def _await_analysis(handle, timeout):
 
 @contextmanager
 def session(selection, *, timeout: float, fresh: bool = False,
-            linger: float = WORKER_LINGER, wait: bool = True):
+            linger: float = WORKER_LINGER, wait: bool = True,
+            lease: bool = True):
     """Own one handle's whole lifecycle: open/attach, optionally await analysis,
     translate ida_nexus exceptions to IdbError, and always close. ``wait`` gates
     the analysis barrier; lifecycle ops like ``close`` pass ``wait=False``."""
     handle = None
     try:
-        handle = open_handle(selection, timeout=timeout, fresh=fresh, linger=linger)
+        handle = open_handle(selection, timeout=timeout, fresh=fresh, linger=linger, lease=lease)
         if wait:
             _await_analysis(handle, timeout)
         yield handle

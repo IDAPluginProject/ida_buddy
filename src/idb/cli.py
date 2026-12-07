@@ -607,7 +607,7 @@ def run_remote(ns, rpc_cmd, rpc_args):
     entry = resolve_session(ns)
     open_timeout = ns.timeout if ns.timeout else nexus.OPEN_TIMEOUT
     execute_timeout = ns.timeout if ns.timeout else DEFAULT_TIMEOUT
-    with nexus.session(entry, timeout=open_timeout) as handle:
+    with nexus.session(entry, timeout=open_timeout, lease=False) as handle:
         if rpc_cmd == "save":
             saved = handle.save_database()
             reply = protocol.build_ok({"saved": saved["idb_path"]})
