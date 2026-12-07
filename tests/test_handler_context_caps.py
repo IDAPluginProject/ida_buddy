@@ -67,11 +67,12 @@ def fake_ida_modules(monkeypatch):
         loaded.append(full)
         return mod
 
+    before = set(dispatch.HANDLERS)
     yield load
 
     for full in loaded:
         sys.modules.pop(full, None)
-    for cmd in ("decompile", "disas", "xrefs", "calls", "strrefs", "search"):
+    for cmd in set(dispatch.HANDLERS) - before:
         dispatch.HANDLERS.pop(cmd, None)
 
 
@@ -101,6 +102,77 @@ def test_decompile_defaults_to_bounded_page(fake_ida_modules, monkeypatch):
     assert result["lines"][0] == "line 0"
     assert result["lines"][-1] == "line 119"
     assert meta == {"shown": 120, "truncated": True, "next_offset": 120, "total": 130}
+
+
+def test_type_resolves_underscore_variants_and_suggests_on_miss(fake_ida_modules, monkeypatch):
+    from idb import protocol
+    from idb.errors import IdbError
+
+    defined = {"_FOO_STRUCT", "FOO_OTHER"}
+
+    class FakeTinfo:
+        def __init__(self):
+            self._name = None
+
+        def get_named_type(self, til, name):
+            if name in defined:
+                self._name = name
+                return True
+            return False
+
+        def is_union(self): return False
+        def is_struct(self): return False
+        def is_enum(self): return False
+        def is_ptr(self): return False
+        def is_func(self): return False
+        def is_array(self): return False
+        def is_typeref(self): return True
+        def get_size(self): return 8
+        def __str__(self): return self._name or ""
+
+    fake_til = types.SimpleNamespace(nbases=0)
+    names_sorted = sorted(defined)
+
+    def first_named_type(til, flags):
+        return names_sorted[0] if names_sorted else None
+
+    def next_named_type(til, cur, flags):
+        idx = names_sorted.index(cur) + 1
+        return names_sorted[idx] if idx < len(names_sorted) else None
+
+    monkeypatch.setitem(sys.modules, "ida_frame", types.ModuleType("ida_frame"))
+    monkeypatch.setitem(sys.modules, "ida_nalt", types.SimpleNamespace(get_tinfo=lambda tif, ea: False))
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_typeinf",
+        types.SimpleNamespace(
+            tinfo_t=FakeTinfo,
+            get_idati=lambda: fake_til,
+            get_ordinal_limit=lambda til: len(names_sorted) + 1,
+            get_numbered_type_name=lambda til, ordn: names_sorted[ordn - 1],
+            NTF_TYPE=1,
+            first_named_type=first_named_type,
+            next_named_type=next_named_type,
+            GUESS_FUNC_FAILED=0,
+            guess_tinfo=lambda tif, ea: 0,
+        ),
+    )
+
+    types_mod = fake_ida_modules("types")
+    monkeypatch.setattr(types_mod.idahelp, "resolve_target", lambda target: (_ for _ in ()).throw(IdbError(protocol.NOT_FOUND, "nope")))
+
+    # Variant hit: `FOO_STRUCT` resolves to `_FOO_STRUCT` with warning
+    result, meta = types_mod.type_("FOO_STRUCT")
+    assert result["name"] == "_FOO_STRUCT"
+    assert meta == {"warning": "resolved type 'FOO_STRUCT' as '_FOO_STRUCT'"}
+
+    # Complete miss: suggests similar types containing `foo`
+    with pytest.raises(IdbError) as ei:
+        types_mod.type_("FOO")
+    assert ei.value.code == protocol.NOT_FOUND
+    assert "similar types:" in ei.value.message
+    assert "_FOO_STRUCT" in ei.value.message
+    assert "FOO_OTHER" in ei.value.message
 
 
 def test_calls_defaults_to_bounded_callers(fake_ida_modules, monkeypatch):

@@ -248,6 +248,27 @@ def func_name_at(ea):
     return ida_funcs.get_func_name(f.start_ea) if f else None
 
 
+def type_name_variants(name):
+    """Candidate names to try when resolving a C/Windows struct or typedef.
+    Exact name comes first, followed by leading/trailing underscore and `tag`
+    prefix spellings commonly produced by Windows PDBs and TILs."""
+    if not name:
+        return []
+    out = [name]
+    core = name.strip("_")
+    if core:
+        cands = [core, f"_{core}", f"{core}_", f"_{core}_"]
+        if core.startswith("tag") and len(core) > 3:
+            base = core[3:]
+            cands.extend([base, f"_{base}", f"{base}_", f"_{base}_"])
+        elif not core.startswith("tag"):
+            cands.append(f"tag{core}")
+        for cand in cands:
+            if cand not in out:
+                out.append(cand)
+    return out
+
+
 def require_func(target, msg=None):
     """Resolve `target` to a function, raising NOT_FOUND if there is none. The
     message differs by call site (most say 'no function at X', a few 'no function

@@ -67,6 +67,64 @@ def _enum_members(tif):
     return [{"name": e.name, "value": int(e.value) & mask} for e in ed]
 
 
+def _resolve_named_type(name):
+    """Resolve `name` in the active TIL, falling back to C/Windows underscore
+    and `tag` spelling variants (`_FOO`, `FOO_`, `_FOO_`, `FOO`, `tagFOO`).
+    Returns `(tif, resolved_name)` or `(None, None)`."""
+    idati = idahelp.til()
+    for cand in idahelp.type_name_variants(name):
+        tif = T.tinfo_t()
+        if tif.get_named_type(idati, cand):
+            return tif, cand
+    return None, None
+
+
+def _suggest_types(name, limit=5):
+    core = (name or "").strip("_").lower()
+    if len(core) < 3:
+        return []
+    seen = set()
+    out = []
+    root = idahelp.til()
+    try:
+        for ordn in range(1, T.get_ordinal_limit(root)):
+            tname = T.get_numbered_type_name(root, ordn)
+            if tname and tname not in seen and core in tname.lower():
+                seen.add(tname)
+                out.append(tname)
+                if len(out) >= limit:
+                    return out
+    except Exception:
+        pass
+    for i in range(getattr(root, "nbases", 0)):
+        try:
+            base = root.base(i)
+        except Exception:
+            continue
+        if base is None:
+            continue
+        try:
+            tname = T.first_named_type(base, T.NTF_TYPE)
+            while tname:
+                if tname not in seen and core in tname.lower():
+                    seen.add(tname)
+                    out.append(tname)
+                    if len(out) >= limit:
+                        return out
+                tname = T.next_named_type(base, tname, T.NTF_TYPE)
+        except Exception:
+            continue
+    return out
+
+
+def _with_warning(meta, warning):
+    if not warning:
+        return meta
+    out = dict(meta) if meta else {}
+    out["warning"] = warning
+    return out
+
+
 def _named(name):
     tif = T.tinfo_t()
     if not tif.get_named_type(idahelp.til(), name):
@@ -76,16 +134,27 @@ def _named(name):
 
 @handler("type")
 def type_(name, addr=None, offset=0, count=None):
-    tif = T.tinfo_t()
-    if not tif.get_named_type(idahelp.til(), name):
+    tif, resolved = _resolve_named_type(name)
+    if tif is None:
         # Not a named type: treat the argument as an instance (address / symbol /
         # func:var) and report its type, windbg `dt <address>`-style. An overlay
         # address makes no sense for an instance.
         if addr is not None:
             raise IdbError(protocol.BAD_ARGS,
                            f"{name!r} is not a named type; name a struct/union to overlay {addr!r}")
-        return _typeof(name)
-    result = {"name": name, "kind": _kind(tif), "size": tif.get_size(), "decl": str(tif)}
+        try:
+            return _typeof(name)
+        except IdbError as exc:
+            if exc.code == protocol.NOT_FOUND and exc.message.startswith("cannot resolve"):
+                suggestions = _suggest_types(name)
+                if suggestions:
+                    raise IdbError(
+                        protocol.NOT_FOUND,
+                        f"{exc.message} (similar types: {', '.join(suggestions)})",
+                    ) from exc
+            raise
+    warning = f"resolved type {name!r} as {resolved!r}" if resolved != name else None
+    result = {"name": resolved, "kind": _kind(tif), "size": tif.get_size(), "decl": str(tif)}
     if tif.is_union() or tif.is_struct():
         base = idahelp.resolve_target(addr) if addr is not None else None
         effective_count = count if count is not None else _TYPE_MEMBER_DEFAULT
@@ -97,7 +166,8 @@ def type_(name, addr=None, offset=0, count=None):
         result["members"] = members
         result["is_union"] = tif.is_union()
         result["addr"] = base
-        return result, idahelp.page_meta(members, next_offset, len(all_members))
+        meta = _with_warning(idahelp.page_meta(members, next_offset, len(all_members)), warning)
+        return result, meta
     if addr is not None:
         raise IdbError(protocol.BAD_ARGS,
                        f"value overlay requires a struct or union, not {result['kind']}")
@@ -106,8 +176,9 @@ def type_(name, addr=None, offset=0, count=None):
         all_members = _enum_members(tif)
         members, next_offset = idahelp.paginate(all_members, offset, effective_count)
         result["members"] = members
-        return result, idahelp.page_meta(members, next_offset, len(all_members))
-    return result
+        meta = _with_warning(idahelp.page_meta(members, next_offset, len(all_members)), warning)
+        return result, meta
+    return (result, {"warning": warning}) if warning else result
 
 
 @handler("types")
@@ -236,16 +307,21 @@ def _walk(tif, off, prefix, paths, depth=0):
 @handler("member")
 def member(type, offset, page_offset=0, count=None):
     off = idahelp.parse_int(offset, hex_default=True, what="byte offset")
-    tif = _named(type)
+    tif, resolved = _resolve_named_type(type)
+    if tif is None:
+        suggestions = _suggest_types(type)
+        hint = f" (similar types: {', '.join(suggestions)})" if suggestions else ""
+        raise IdbError(protocol.NOT_FOUND, f"no type named {type!r}{hint}")
     if not (tif.is_struct() or tif.is_union()):
-        raise IdbError(protocol.BAD_ARGS, f"{type!r} is not a struct or union")
+        raise IdbError(protocol.BAD_ARGS, f"{resolved!r} is not a struct or union")
     paths = []
     _walk(tif, off, "", paths)
     if not paths:
-        raise IdbError(protocol.NOT_FOUND, f"no member spans byte offset {off} of {type!r}")
+        raise IdbError(protocol.NOT_FOUND, f"no member spans byte offset {off} of {resolved!r}")
     items, next_offset = idahelp.paginate(paths, page_offset, count)
-    return ({"type": type, "offset": off, "paths": items},
-            idahelp.page_meta(items, next_offset, len(paths)))
+    warning = f"resolved type {type!r} as {resolved!r}" if resolved != type else None
+    meta = _with_warning(idahelp.page_meta(items, next_offset, len(paths)), warning)
+    return {"type": resolved, "offset": off, "paths": items}, meta
 
 
 def _typeof_lvar(func, var):

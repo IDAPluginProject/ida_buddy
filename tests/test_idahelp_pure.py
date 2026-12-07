@@ -229,3 +229,26 @@ def test_safe_decompile_reports_hexrays_failure_reason(monkeypatch):
         idahelp.safe_decompile(0x140146F68)
     assert ei.value.code == protocol.IDA_ERROR
     assert ei.value.message == "decompilation failed at 0x140146f68: function frame is wrong (hexrays code -13)"
+
+
+def test_type_name_variants():
+    assert idahelp.type_name_variants("CRYPT_PROVIDER_SIGSTATE") == [
+        "CRYPT_PROVIDER_SIGSTATE",
+        "_CRYPT_PROVIDER_SIGSTATE",
+        "CRYPT_PROVIDER_SIGSTATE_",
+        "_CRYPT_PROVIDER_SIGSTATE_",
+        "tagCRYPT_PROVIDER_SIGSTATE",
+    ]
+    assert idahelp.type_name_variants("_WINTRUST_SIGNATURE_SETTINGS") == [
+        "_WINTRUST_SIGNATURE_SETTINGS",
+        "WINTRUST_SIGNATURE_SETTINGS",
+        "WINTRUST_SIGNATURE_SETTINGS_",
+        "_WINTRUST_SIGNATURE_SETTINGS_",
+        "tagWINTRUST_SIGNATURE_SETTINGS",
+    ]
+    assert idahelp.type_name_variants("tagPOINT") == [
+        "tagPOINT", "_tagPOINT", "tagPOINT_", "_tagPOINT_",
+        "POINT", "_POINT", "POINT_", "_POINT_",
+    ]
+    assert idahelp.type_name_variants("_") == ["_"]
+    assert idahelp.type_name_variants("") == []
