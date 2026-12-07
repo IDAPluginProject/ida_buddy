@@ -328,3 +328,56 @@ def test_require_func_reports_iat_slot(monkeypatch):
         idahelp.require_func("g_data")
     assert ei2.value.code == protocol.NOT_FOUND
     assert ei2.value.message == "no function at 'g_data'"
+
+
+def test_strip_pseudocode_decls():
+    with_decls = [
+        "INT64 __fastcall Foo(",
+        "        BYTE *a1,",
+        "        DWORD a2)",
+        "{",
+        "  INT64 result; // rax",
+        "  WCHAR Buffer[264]; // [rsp+30h] [rbp-228h] BYREF",
+        "  void (__fastcall *cb)(int); // rbx",
+        "  // [COLLAPSED LOCAL DECLARATIONS. PRESS NUMPAD \"+\" TO EXPAND]",
+        "",
+        "  result = 0;",
+        "  if ( a1 )",
+        "    return a2;",
+        "  return result;",
+        "}",
+    ]
+    assert idahelp.strip_pseudocode_decls(with_decls) == [
+        "INT64 __fastcall Foo(",
+        "        BYTE *a1,",
+        "        DWORD a2)",
+        "{",
+        "  result = 0;",
+        "  if ( a1 )",
+        "    return a2;",
+        "  return result;",
+        "}",
+    ]
+
+    # No local decls: must NOT strip statements before a later blank line!
+    no_decls = [
+        "int __fastcall Bar(int a1)",
+        "{",
+        "  if ( a1 )",
+        "    return 1;",
+        "",
+        "  return 0;",
+        "}",
+    ]
+    assert idahelp.strip_pseudocode_decls(no_decls) == no_decls
+
+    # Call statement before a blank line is NOT a declaration
+    call_first = [
+        "void __fastcall Baz(void *p)",
+        "{",
+        "  free(p);",
+        "",
+        "  delete p;",
+        "}",
+    ]
+    assert idahelp.strip_pseudocode_decls(call_first) == call_first

@@ -88,7 +88,7 @@ def test_decompile_defaults_to_bounded_page(fake_ida_modules, monkeypatch):
 
     class Cfunc:
         def get_pseudocode(self):
-            return [PseudoLine(f"line {i}") for i in range(130)]
+            return [PseudoLine(f"line {i}") for i in range(310)]
 
     monkeypatch.setattr(disasm.idahelp, "require_hexrays", lambda msg: None)
     monkeypatch.setattr(disasm.idahelp, "require_func", lambda func: Func())
@@ -98,10 +98,51 @@ def test_decompile_defaults_to_bounded_page(fake_ida_modules, monkeypatch):
     result, meta = disasm.decompile("main")
 
     assert result["func"] == "main"
-    assert len(result["lines"]) == 120
+    assert len(result["lines"]) == 300
     assert result["lines"][0] == "line 0"
-    assert result["lines"][-1] == "line 119"
-    assert meta == {"shown": 120, "truncated": True, "next_offset": 120, "total": 130}
+    assert result["lines"][-1] == "line 299"
+    assert meta == {"shown": 300, "truncated": True, "next_offset": 300, "total": 310}
+
+
+def test_decompile_no_decls_omits_local_var_block(fake_ida_modules, monkeypatch):
+    disasm = fake_ida_modules("disasm")
+
+    class Func:
+        start_ea = 0x401000
+
+    class PseudoLine:
+        def __init__(self, line):
+            self.line = line
+
+    raw_lines = [
+        "int __fastcall main(int a1)",
+        "{",
+        "  int v1; // eax",
+        "  DWORD v2; // [rsp+20h]",
+        "",
+        "  v1 = a1 + 1;",
+        "  return v1;",
+        "}",
+    ]
+
+    class Cfunc:
+        def get_pseudocode(self):
+            return [PseudoLine(ln) for ln in raw_lines]
+
+    monkeypatch.setattr(disasm.idahelp, "require_hexrays", lambda msg: None)
+    monkeypatch.setattr(disasm.idahelp, "require_func", lambda func: Func())
+    monkeypatch.setattr(disasm.idahelp, "safe_decompile", lambda ea: Cfunc())
+    monkeypatch.setattr(disasm.ida_funcs, "get_func_name", lambda ea: "main")
+
+    result, meta = disasm.decompile("main", no_decls=True)
+    assert result["lines"] == [
+        "int __fastcall main(int a1)",
+        "{",
+        "  v1 = a1 + 1;",
+        "  return v1;",
+        "}",
+    ]
+    assert meta == {"shown": 5, "total": 5}
 
 
 def test_type_resolves_underscore_variants_and_suggests_on_miss(fake_ida_modules, monkeypatch):

@@ -472,6 +472,53 @@ def safe_decompile(ea):
     return cfunc
 
 
+_DECL_STMT_KEYWORDS = frozenset({
+    "return", "goto", "break", "continue", "if", "else", "for", "while",
+    "do", "switch", "case", "default", "__try", "__except", "__finally",
+    "try", "catch", "__asm", "asm", "delete", "throw", "co_return", "co_await",
+})
+_DECL_PAREN_OK = re.compile(r"\(\s*(?:__\w+\s+)*\*|\b__declspec\s*\(|\b__attribute__\s*\(")
+
+
+def _is_hexrays_decl_line(line):
+    if not line.startswith("  ") or line.startswith("   "):
+        return False
+    code, _, comment = line.partition("//")
+    stmt = code.strip()
+    if not stmt:
+        return bool(comment)
+    if not stmt.endswith(";") or "=" in stmt or "++" in stmt or "--" in stmt:
+        return False
+    first = re.split(r"[\s(*]", stmt, maxsplit=1)[0]
+    if first in _DECL_STMT_KEYWORDS or ":" in first:
+        return False
+    if "(" in stmt and not _DECL_PAREN_OK.search(stmt):
+        return False
+    body = stmt[:-1].strip()
+    return len(body.split()) >= 2 or "*" in body
+
+
+def strip_pseudocode_decls(lines):
+    """Drop Hex-Rays's top-of-function local-variable declaration block (keeping
+    the signature, opening `{`, and body). Unchanged if the function has no
+    local declaration block."""
+    brace = None
+    for idx, line in enumerate(lines):
+        if line.strip() == "{":
+            brace = idx
+            break
+    if brace is None:
+        return list(lines)
+    end = brace + 1
+    while end < len(lines) and lines[end].strip() not in ("", "}"):
+        end += 1
+    block = lines[brace + 1 : end]
+    if not block or not all(_is_hexrays_decl_line(ln) for ln in block):
+        return list(lines)
+    drop_to = end + 1 if end < len(lines) and lines[end].strip() == "" else end
+    return list(lines[: brace + 1]) + list(lines[drop_to:])
+
+
 def paged(make_gen, offset, count, total=False, default=None, qty=None):
     """Paginate a freshly-built generator and wrap it in the listing envelope.
     `qty` is a total the caller already knows in constant time and is always

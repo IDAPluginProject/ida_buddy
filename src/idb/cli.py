@@ -121,7 +121,7 @@ _PAGE_UNITS = {
     "exports": "rows (default 200)", "strings": "rows (default 200)",
     "names": "rows (default 200)",
     "disas": "instructions (default 32; whole-func cap 2048)",
-    "decompile": "lines (default 120)",
+    "decompile": "lines (default 300)",
     "read": "cells (default 64 B at width 1, else 16)",
     "pointers": "pointers (default 16)", "xrefs": "rows (default 200)",
     "calls": "callers (default 200)", "strrefs": "rows (default 200)",
@@ -278,8 +278,11 @@ def build_parser():
     sp = cmd("disas", help="disassemble N insns from target (alias: u; uf=whole function)",
              ex=("disas sub_401000 -n 16", "uf 0x401000"))
     sp.add_argument("target")
-    sp = cmd("decompile", help="pseudocode (alias: dec)", ex=("decompile sub_401000", "dec main"))
+    sp = cmd("decompile", help="pseudocode (alias: dec)",
+             ex=("decompile sub_401000", "dec main", "dec main --no-decls"))
     sp.add_argument("func")
+    sp.add_argument("--no-decls", dest="no_decls", action="store_true",
+                    help="omit the local-variable declaration block at the top of the function")
     sp = cmd("read", help="dump cells (aliases: db/dw/dd/dq)", ex=("read 0x140001000 -n 64", "dq 0x140001000 -n 8"))
     sp.add_argument("addr")
     sp.add_argument("-w", "--width", type=int, choices=(1, 2, 4, 8), default=None)
@@ -480,7 +483,10 @@ def build_request(ns):
             args["whole"] = True
         return c, args
     if c == "decompile":
-        return c, {"func": ns.func, **_page(ns)}
+        args = {"func": ns.func, **_page(ns)}
+        if getattr(ns, "no_decls", False):
+            args["no_decls"] = True
+        return c, args
     if c == "read":
         return c, {"addr": ns.addr, "width": ns.width or 1, **_page(ns)}
     if c == "string":

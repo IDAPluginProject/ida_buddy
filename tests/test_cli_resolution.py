@@ -373,6 +373,13 @@ def test_bare_disas_carries_no_whole_flag():
     )
 
 
+def test_decompile_no_decls_flag():
+    assert _request(["dec", "sub_401000", "--no-decls"]) == (
+        "decompile",
+        {"func": "sub_401000", "offset": 0, "count": None, "no_decls": True},
+    )
+
+
 def test_close_rejects_empty_idb_flag(monkeypatch, capsys):
     monkeypatch.setattr(cli.nexus, "resolve_target", lambda **kw: pytest.fail("must not auto-select"))
     assert cli.main(["close", "--idb", ""]) == 2
