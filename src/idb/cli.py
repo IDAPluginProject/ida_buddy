@@ -663,13 +663,15 @@ def cmd_sessions(ns):
 
 def _close_targets(ns):
     if ns.all:
-        if ns.session or ns.idb:
+        if ns.session is not None or ns.idb is not None:
             raise IdbError(protocol.BAD_ARGS, "close takes a target or --all, not both")
         return [entry for entry in nexus.registered_entries()
                 if entry.backend != "gui"]
-    if ns.idb:
-        if ns.session:
+    if ns.idb is not None:
+        if ns.session is not None:
             raise IdbError(protocol.BAD_ARGS, "pass either --session or --idb, not both")
+        if not str(ns.idb).strip():
+            raise IdbError(protocol.BAD_ARGS, "--idb path cannot be empty")
         entry = nexus.find_registered(ns.idb)
         if entry is None:
             raise IdbError(NO_SESSION, f"no registered database for {ns.idb!r}")
@@ -679,7 +681,7 @@ def _close_targets(ns):
 
 def cmd_close(ns):
     if ns.session_pos is not None:
-        if ns.session and ns.session != ns.session_pos:
+        if ns.session is not None and ns.session != ns.session_pos:
             raise IdbError(protocol.BAD_ARGS,
                            f"close got -s {ns.session!r} and positional {ns.session_pos!r}; "
                            "pass the record id once")

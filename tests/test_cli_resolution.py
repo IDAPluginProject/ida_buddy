@@ -373,6 +373,12 @@ def test_bare_disas_carries_no_whole_flag():
     )
 
 
+def test_close_rejects_empty_idb_flag(monkeypatch, capsys):
+    monkeypatch.setattr(cli.nexus, "resolve_target", lambda **kw: pytest.fail("must not auto-select"))
+    assert cli.main(["close", "--idb", ""]) == 2
+    assert "--idb path cannot be empty" in capsys.readouterr().out
+
+
 def test_op_resolution():
     assert _request(["op", "0x401234", "char"]) == ("op", {"addr": "0x401234", "fmt": "char", "opnum": None})
     assert _request(["op", "0x401234", "enum:Foo", "1"]) == (

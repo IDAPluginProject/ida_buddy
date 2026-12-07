@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -105,17 +106,50 @@ def _require_ready(row):
     return row["_entry"]
 
 
+def _norm_path(path: str) -> str:
+    return os.path.normcase(str(Path(path).expanduser().resolve(strict=False)))
+
+
+def _require_nonempty(value: str, label: str) -> str:
+    if not str(value).strip():
+        raise IdbError(protocol.BAD_ARGS, f"{label} cannot be empty")
+    return value
+
+
+def _find_live_row(path: str):
+    """Match `path` against live registered Nexus instances by `idb_path` or
+    `input_path`. Handles the race right after `idb open <bin>` where the
+    worker has not flushed `<bin>.i64` to disk yet."""
+    want = _norm_path(path)
+    for row in list_databases():
+        for key in ("idb_path", "input_path"):
+            candidate = row.get(key)
+            if candidate and _norm_path(candidate) == want:
+                return row
+    return None
+
+
 def resolve_target(*, session: str | None, idb: str | None):
     """Resolve CLI selection to the DatabaseInstance of a live instance, or to a
     validated path for ``--idb``, which resolves through Nexus and may spawn a
     worker on demand."""
-    if session and idb:
+    if session is not None and idb is not None:
         raise IdbError(protocol.BAD_ARGS, "pass either --session or --idb, not both")
-    if idb:
-        return validate_path(idb)
+    if idb is not None:
+        _require_nonempty(idb, "--idb path")
+        candidate = Path(idb).expanduser()
+        if candidate.is_file():
+            return str(candidate.resolve())
+        # A managed worker opened on `foo.dll` owns `foo.dll.i64` in memory
+        # before `save` flushes it to disk; attach directly to that instance.
+        row = _find_live_row(idb)
+        if row is not None:
+            return _require_ready(row)
+        raise IdbError(protocol.BAD_ARGS, f"no such file: {idb}")
 
     rows = list_databases()
-    if session:
+    if session is not None:
+        _require_nonempty(session, "--session id")
         matches = [row for row in rows if row["id"] == session]
         if not matches:
             raise IdbError(NO_SESSION, f"no registered Nexus instance {session!r}")
@@ -146,6 +180,7 @@ def resolve_target(*, session: str | None, idb: str | None):
 def validate_path(path: str) -> str:
     """Canonicalize a database/binary path and confirm it exists on disk.
     Shared by ``--idb`` resolution and ``idb open``."""
+    _require_nonempty(path, "database path")
     candidate = Path(path).expanduser()
     if not candidate.is_file():
         raise IdbError(protocol.BAD_ARGS, f"no such file: {path}")
@@ -167,7 +202,11 @@ def find_registered(path: str):
     """Return the live instance owning a path, if any."""
     from ida_nexus import find_database_owner
 
-    return find_database_owner(path)
+    owner = find_database_owner(path)
+    if owner is not None:
+        return owner
+    row = _find_live_row(path)
+    return row["_entry"] if row is not None else None
 
 
 def open_handle(selection, *, timeout: float, fresh: bool = False,

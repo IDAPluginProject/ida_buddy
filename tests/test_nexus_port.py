@@ -31,11 +31,69 @@ def test_explicit_idb_resolves_to_validated_path(tmp_path: Path):
     assert os.path.samefile(resolved, target)
 
 
-def test_explicit_idb_missing_file_is_bad_args(tmp_path: Path):
+def test_explicit_idb_missing_file_is_bad_args(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(nexus, "list_databases", lambda: [])
     with pytest.raises(IdbError) as error:
         nexus.resolve_target(session=None, idb=str(tmp_path / "nope.exe"))
 
     assert error.value.code == protocol.BAD_ARGS
+
+
+@pytest.mark.parametrize("bad", ["", "   "])
+def test_empty_idb_or_session_is_bad_args_not_auto(monkeypatch, bad):
+    # Must never fall through to auto-selecting a registered database when a
+    # shell variable expanded to empty (`idb --idb "" ...`).
+    monkeypatch.setattr(nexus, "list_databases", lambda: [_row("one", "ready")])
+
+    with pytest.raises(IdbError) as err_idb:
+        nexus.resolve_target(session=None, idb=bad)
+    assert err_idb.value.code == protocol.BAD_ARGS
+
+    with pytest.raises(IdbError) as err_sess:
+        nexus.resolve_target(session=bad, idb=None)
+    assert err_sess.value.code == protocol.BAD_ARGS
+
+
+def test_explicit_idb_matches_live_unsaved_i64(monkeypatch, tmp_path: Path):
+    entry = object()
+    unsaved_i64 = tmp_path / "sample.dll.i64"
+    row = {
+        "id": "123-abc",
+        "status": "ready",
+        "input_path": str(tmp_path / "sample.dll"),
+        "idb_path": str(unsaved_i64),
+        "error": None,
+        "_entry": entry,
+    }
+    monkeypatch.setattr(nexus, "list_databases", lambda: [row])
+
+    # File does not exist on disk yet, but a live worker owns its idb_path.
+    assert not unsaved_i64.exists()
+    assert nexus.resolve_target(session=None, idb=str(unsaved_i64)) is entry
+
+
+def test_find_registered_falls_back_to_live_unsaved_i64(monkeypatch, tmp_path: Path):
+    import sys
+    import types
+
+    entry = object()
+    unsaved_i64 = tmp_path / "sample.dll.i64"
+    row = {
+        "id": "123-abc",
+        "status": "ready",
+        "input_path": str(tmp_path / "sample.dll"),
+        "idb_path": str(unsaved_i64),
+        "error": None,
+        "_entry": entry,
+    }
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_nexus",
+        types.SimpleNamespace(find_database_owner=lambda path: None),
+    )
+    monkeypatch.setattr(nexus, "list_databases", lambda: [row])
+
+    assert nexus.find_registered(str(unsaved_i64)) is entry
 
 
 def _row(record_id, status, entry=None, error=None):
