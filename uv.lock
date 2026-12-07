@@ -29,7 +29,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ida-nexus", specifier = ">=0.14.2" },
+    { name = "ida-nexus", specifier = ">=0.14.4" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
 ]
 provides-extras = ["test"]
@@ -50,14 +50,14 @@ wheels = [
 
 [[package]]
 name = "ida-nexus"
-version = "0.14.2"
+version = "0.14.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ida-domain" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/75/00/d3e1d8ce1bd857f19dfb74fe1fb76c91b0b9422aff232a0a6ec7782de771/ida_nexus-0.14.2.tar.gz", hash = "sha256:93a95d6289884fd4cef37f56054bd13966d78a789cd780beec216684586179e6", size = 230191, upload-time = "2026-10-28T10:06:19.229Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/47/3b10b06739ddff852872a99a2e377241af542b9b4ff3795a820ba3e2f5a0/ida_nexus-0.14.4.tar.gz", hash = "sha256:24dc7a1a4f3eab04f7ae36333ffb77f1d99038a1279ad526475f52fe0e2ae259", size = 241344, upload-time = "2026-12-07T18:33:30.243Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/3d/e586084689d1b246c05591325857286bc1281021fa93653e2a081a840780/ida_nexus-0.14.2-py3-none-any.whl", hash = "sha256:6608d292947e076bead68e899304ce3f4b179a1468deb91afea938e599b65ca6", size = 125875, upload-time = "2026-10-28T10:06:17.318Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/5f/34acdb6e01b479a3e741c363496b5029681ace7cb5a0a1fa8b1dd4209dfc/ida_nexus-0.14.4-py3-none-any.whl", hash = "sha256:9ee5dd3b5ff2bb48371c837b327407c7d10a20c45ad3f7219861b3fa33b5cb40", size = 131298, upload-time = "2026-12-07T18:33:31.511Z" },
 ]
 
 [[package]]
