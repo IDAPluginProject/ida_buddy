@@ -144,19 +144,27 @@ def _ambiguous(name, matches):
 
 def scan_names(name):
     """Slow-path lookup over the whole name table, used only after the exact
-    lookups miss. Two tiers, each matching `name` against every raw name (with
+    lookups miss. Four tiers, each matching `name` against every raw name (with
     any `__imp_` prefix ignored) and its demangled forms: the name-only form
     Hex-Rays prints (`Foo::bar`) and the short form with parameters
-    (`Foo::bar(int)`). Tier 1 is exact-case, tier 2 is case-folded; the first
-    non-empty tier is used, and it must hold exactly one address or the lookup
-    fails with AMBIGUOUS listing every candidate. Returns BADADDR on no match."""
+    (`Foo::bar(int)`). Tiers 1-2 match exact-case / case-folded directly;
+    tiers 3-4 retry with a single leading `_` added or stripped for function
+    starts (e.g. `CatAdminAdd...` -> `_CatAdminAdd...` or mangled
+    `?_CatAdminAdd...@@...`). The first non-empty tier is used, and it must
+    hold exactly one address or the lookup fails with AMBIGUOUS listing every
+    candidate. Returns BADADDR on no match."""
+    import ida_funcs
     import ida_idaapi
     import ida_name
     import idautils
 
     want = name.lower()
+    alt = name[1:] if name.startswith("_") else "_" + name
+    alt_want = alt.lower()
     exact = []
     folded = []
+    u_exact = []
+    u_folded = []
     for ea, raw in idautils.Names():
         forms = [raw[len("__imp_"):]] if raw.startswith("__imp_") else [raw]
         for flags in (ida_name.MNG_NODEFINIT, ida_name.MNG_SHORT_FORM):
@@ -167,7 +175,13 @@ def scan_names(name):
             exact.append((ea, raw))
         elif any(form.lower() == want for form in forms):
             folded.append((ea, raw))
-    matches = exact or folded
+        elif alt and not exact and not folded:
+            matched_exact = alt in forms
+            if matched_exact or any(form.lower() == alt_want for form in forms):
+                f = ida_funcs.get_func(ea)
+                if f is not None and f.start_ea == ea:
+                    (u_exact if matched_exact else u_folded).append((ea, raw))
+    matches = exact or folded or u_exact or u_folded
     if not matches:
         return ida_idaapi.BADADDR
     if len(matches) > 1:

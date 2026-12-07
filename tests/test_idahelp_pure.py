@@ -252,3 +252,47 @@ def test_type_name_variants():
     ]
     assert idahelp.type_name_variants("_") == ["_"]
     assert idahelp.type_name_variants("") == []
+
+
+def test_scan_names_leading_underscore_for_functions(monkeypatch):
+    import sys
+    import types as _types
+
+    names = [
+        (0x1000, "_CatAdminAdd"),
+        (0x2000, "?_CatAdminSingle@@YAHXZ"),
+        (0x3000, "_global_data"),
+        (0x4000, "Main"),
+        (0x5000, "ExactCase"),
+        (0x6000, "_ExactCase"),
+    ]
+    func_starts = {0x1000, 0x2000, 0x4000, 0x5000, 0x6000}
+
+    def demangle(raw, flags):
+        if raw == "?_CatAdminSingle@@YAHXZ":
+            return "_CatAdminSingle"
+        return None
+
+    monkeypatch.setitem(sys.modules, "ida_idaapi", _types.SimpleNamespace(BADADDR=-1))
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_name",
+        _types.SimpleNamespace(MNG_NODEFINIT=1, MNG_SHORT_FORM=2, demangle_name=demangle),
+    )
+    monkeypatch.setitem(sys.modules, "idautils", _types.SimpleNamespace(Names=lambda: names))
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_funcs",
+        _types.SimpleNamespace(
+            get_func=lambda ea: _types.SimpleNamespace(start_ea=ea) if ea in func_starts else None
+        ),
+    )
+
+    assert idahelp.scan_names("CatAdminAdd") == 0x1000
+    assert idahelp.scan_names("catadminadd") == 0x1000
+    assert idahelp.scan_names("CatAdminSingle") == 0x2000
+    assert idahelp.scan_names("_Main") == 0x4000
+    # Exact/folded match beats underscore-guessed match
+    assert idahelp.scan_names("exactcase") == 0x5000
+    # Non-function data global is NOT matched via leading-underscore fallback
+    assert idahelp.scan_names("global_data") == -1
