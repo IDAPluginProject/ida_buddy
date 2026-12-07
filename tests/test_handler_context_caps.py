@@ -145,6 +145,18 @@ def test_decompile_no_decls_omits_local_var_block(fake_ida_modules, monkeypatch)
     assert meta == {"shown": 5, "total": 5}
 
 
+def test_disas_whole_with_count_stays_in_func_mode(fake_ida_modules, monkeypatch):
+    disasm = fake_ida_modules("disasm")
+    func_items = [0x401000, 0x401004, 0x401008, 0x40100C]
+    monkeypatch.setattr(disasm.idahelp, "resolve_mapped", lambda target: 0x401000)
+    monkeypatch.setattr(disasm.idautils, "FuncItems", lambda ea: iter(func_items))
+
+    result, meta = disasm.disas("0x401000", count=2, whole=True)
+    assert result["mode"] == "func"
+    assert [ln["ea"] for ln in result["lines"]] == [0x401000, 0x401004]
+    assert meta == {"shown": 2, "truncated": True, "next_offset": 2}
+
+
 def test_type_resolves_underscore_variants_and_suggests_on_miss(fake_ida_modules, monkeypatch):
     from idb import protocol
     from idb.errors import IdbError

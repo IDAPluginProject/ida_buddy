@@ -54,9 +54,9 @@ def _walk(ea):
 def disas(target, count=None, offset=0, whole=False):
     ea = idahelp.resolve_mapped(target)
     f = ida_funcs.get_func(ea)
-    if whole and f is not None and count is None:
+    if whole and f is not None:
         gen = (_line(e) for e in idautils.FuncItems(f.start_ea))
-        items, next_offset = idahelp.paginate(gen, offset, _FUNC_CAP)
+        items, next_offset = idahelp.paginate(gen, offset, count if count else _FUNC_CAP)
         return ({"mode": "func", "func": _func_header(f), "lines": items},
                 idahelp.page_meta(items, next_offset))
     n = count if count else _RAW_DEFAULT
