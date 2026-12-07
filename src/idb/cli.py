@@ -11,24 +11,12 @@ different widths).
 """
 
 import argparse
+import importlib
 import sys
 
 from idb import __version__, nexus, protocol
-from idb import doctor as doctor_mod
 from idb.errors import IdbError, exit_code_for, AMBIGUOUS, NO_SESSION
 from idb.worker.idahelp import parse_int  # pure: imports no ida_* at module level
-from idb.fmt import (
-    listing,
-    disasm as fmt_disasm,
-    memory as fmt_memory,
-    xrefs as fmt_xrefs,
-    types as fmt_types,
-    writes as fmt_writes,
-    sessions as fmt_sessions,
-    eval as fmt_eval,
-    triage as fmt_triage,
-    audit_call_types as fmt_audit,
-)
 
 DEFAULT_TIMEOUT = 30.0
 
@@ -60,49 +48,54 @@ _ALIASES_BY_COMMAND = {}
 for _alias, (_command, _defaults) in ALIASES.items():
     _ALIASES_BY_COMMAND.setdefault(_command, []).append(_alias)
 
-FORMATTERS = {
-    "eval": fmt_eval.format_eval,
-    "triage": fmt_triage.format_triage,
-    "audit_call_types": fmt_audit.format_audit_call_types,
-    "open_summary": listing.format_open_summary,
-    "segments": listing.format_segments,
-    "save": listing.format_saved,
-    "disas": fmt_disasm.format_disas,
-    "decompile": fmt_disasm.format_decompile,
-    "read": fmt_memory.format_read,
-    "string": fmt_memory.format_string,
-    "pointers": fmt_memory.format_pointers,
-    "string_struct": fmt_memory.format_string_struct,
-    "funcs": listing.format_funcs,
-    "names": listing.format_names,
-    "imports": listing.format_imports,
-    "exports": listing.format_exports,
-    "strings": listing.format_strings,
-    "nearest": listing.format_nearest,
-    "xrefs": fmt_xrefs.format_xrefs,
-    "calls": fmt_xrefs.format_calls,
-    "strrefs": fmt_xrefs.format_strrefs,
-    "search": fmt_xrefs.format_search,
-    "type": fmt_types.format_type,
-    "types": fmt_types.format_types,
-    "member": fmt_types.format_member,
-    "typeof": fmt_types.format_typeof,
-    "frame": fmt_types.format_frame,
-    "rename": fmt_writes.format_rename,
-    "comment": fmt_writes.format_comment,
-    "op": fmt_writes.format_op,
-    "patch": fmt_writes.format_patch,
-    "undo": fmt_writes.format_undo,
-    "redo": fmt_writes.format_redo,
-    "declare": fmt_writes.format_declare,
-    "retype": fmt_writes.format_retype,
-    "set_member": fmt_writes.format_set_member,
-    "insert_member": fmt_writes.format_insert_member,
-    "del_member": fmt_writes.format_del_member,
-    "setlvar": fmt_writes.format_setlvar,
-    "enum": fmt_writes.format_enum,
-    "union_select": fmt_writes.format_union_select,
+_FORMATTER_SPECS = {
+    "eval": ("eval", "format_eval"),
+    "triage": ("triage", "format_triage"),
+    "audit_call_types": ("audit_call_types", "format_audit_call_types"),
+    "open_summary": ("listing", "format_open_summary"),
+    "segments": ("listing", "format_segments"),
+    "save": ("listing", "format_saved"),
+    "disas": ("disasm", "format_disas"),
+    "decompile": ("disasm", "format_decompile"),
+    "read": ("memory", "format_read"),
+    "string": ("memory", "format_string"),
+    "pointers": ("memory", "format_pointers"),
+    "string_struct": ("memory", "format_string_struct"),
+    "funcs": ("listing", "format_funcs"),
+    "names": ("listing", "format_names"),
+    "imports": ("listing", "format_imports"),
+    "exports": ("listing", "format_exports"),
+    "strings": ("listing", "format_strings"),
+    "nearest": ("listing", "format_nearest"),
+    "xrefs": ("xrefs", "format_xrefs"),
+    "calls": ("xrefs", "format_calls"),
+    "strrefs": ("xrefs", "format_strrefs"),
+    "search": ("xrefs", "format_search"),
+    "type": ("types", "format_type"),
+    "types": ("types", "format_types"),
+    "member": ("types", "format_member"),
+    "typeof": ("types", "format_typeof"),
+    "frame": ("types", "format_frame"),
+    "rename": ("writes", "format_rename"),
+    "comment": ("writes", "format_comment"),
+    "op": ("writes", "format_op"),
+    "patch": ("writes", "format_patch"),
+    "undo": ("writes", "format_undo"),
+    "redo": ("writes", "format_redo"),
+    "declare": ("writes", "format_declare"),
+    "retype": ("writes", "format_retype"),
+    "set_member": ("writes", "format_set_member"),
+    "insert_member": ("writes", "format_insert_member"),
+    "del_member": ("writes", "format_del_member"),
+    "setlvar": ("writes", "format_setlvar"),
+    "enum": ("writes", "format_enum"),
+    "union_select": ("writes", "format_union_select"),
 }
+
+
+def _get_formatter(rpc_cmd):
+    mod_name, fn_name = _FORMATTER_SPECS.get(rpc_cmd, ("listing", "format_generic"))
+    return getattr(importlib.import_module(f"idb.fmt.{mod_name}"), fn_name)
 
 _GLOBAL_DEFAULTS = {
     "session": None,
@@ -565,6 +558,8 @@ def resolve_session(ns):
         return nexus.resolve_target(session=ns.session, idb=ns.idb)
     except IdbError as exc:
         if exc.code == AMBIGUOUS and isinstance(exc.data, list):
+            from idb.fmt import sessions as fmt_sessions
+
             raise IdbError(
                 exc.code,
                 exc.message,
@@ -594,7 +589,7 @@ def emit(rpc_cmd, reply, ns):
     meta = reply.get("meta") or {}
     if meta.get("warning"):
         print(f"idb: warning: {meta['warning']}")
-    text = FORMATTERS.get(rpc_cmd, listing.format_generic)(reply.get("result"), ns)
+    text = _get_formatter(rpc_cmd)(reply.get("result"), ns)
     if text:
         print(text)
     line = _banner(meta)
@@ -660,6 +655,8 @@ def _emit_paginated(rows, formatter, ns):
 
 
 def cmd_sessions(ns):
+    from idb.fmt import sessions as fmt_sessions
+
     rows = nexus.list_databases()
     for row in rows:
         row.pop("_entry", None)
@@ -708,6 +705,9 @@ def cmd_close(ns):
 
 
 def cmd_doctor(ns):
+    from idb import doctor as doctor_mod
+    from idb.fmt import sessions as fmt_sessions
+
     rows, ok = doctor_mod.run()
     _emit_paginated(rows, fmt_sessions.format_doctor, ns)
     return 0 if ok else 1
