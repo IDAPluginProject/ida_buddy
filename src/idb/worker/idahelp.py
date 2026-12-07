@@ -283,15 +283,38 @@ def type_name_variants(name):
     return out
 
 
+def iat_slot_name(ea):
+    """If `ea` is an import/IAT slot (an `__imp_` symbol or inside an extern
+    segment), return its display name; otherwise None."""
+    import ida_name
+    import ida_segment
+
+    raw = ida_name.get_name(ea) or ""
+    if raw.startswith("__imp_"):
+        return raw
+    seg = ida_segment.getseg(ea)
+    if seg is not None and seg.type == ida_segment.SEG_XTRN:
+        return raw or f"{ea:#x}"
+    return None
+
+
 def require_func(target, msg=None):
     """Resolve `target` to a function, raising NOT_FOUND if there is none. The
     message differs by call site (most say 'no function at X', a few 'no function
-    X'), so pass `msg` to keep it byte-identical."""
+    X'), so pass `msg` to keep it byte-identical. When `target` resolves to an
+    IAT import slot, report that specifically instead of a bare 'no function'."""
     import ida_funcs
 
     ea = resolve_target(target)
     f = ida_funcs.get_func(ea)
     if f is None:
+        slot = iat_slot_name(ea)
+        if slot is not None:
+            raise IdbError(
+                protocol.NOT_FOUND,
+                f"{target!r} is an IAT import slot ({slot} @ {ea:#x}), not a function; "
+                f"use `xref_to {target}` to inspect callers",
+            )
         raise IdbError(protocol.NOT_FOUND, msg or f"no function at {target!r}")
     return f
 

@@ -296,3 +296,35 @@ def test_scan_names_leading_underscore_for_functions(monkeypatch):
     assert idahelp.scan_names("exactcase") == 0x5000
     # Non-function data global is NOT matched via leading-underscore fallback
     assert idahelp.scan_names("global_data") == -1
+
+
+def test_require_func_reports_iat_slot(monkeypatch):
+    import sys
+    import types as _types
+
+    monkeypatch.setattr(idahelp, "resolve_target", lambda target: 0x18007E5F0 if target == "ImageGetCertificateDataEx" else 0x180090000)
+    monkeypatch.setitem(sys.modules, "ida_funcs", _types.SimpleNamespace(get_func=lambda ea: None))
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_name",
+        _types.SimpleNamespace(
+            get_name=lambda ea: "__imp_ImageGetCertificateDataEx" if ea == 0x18007E5F0 else "g_data"
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "ida_segment",
+        _types.SimpleNamespace(SEG_XTRN=1, getseg=lambda ea: _types.SimpleNamespace(type=0)),
+    )
+
+    with pytest.raises(IdbError) as ei:
+        idahelp.require_func("ImageGetCertificateDataEx")
+    assert ei.value.code == protocol.NOT_FOUND
+    assert "IAT import slot" in ei.value.message
+    assert "__imp_ImageGetCertificateDataEx" in ei.value.message
+    assert "xref_to ImageGetCertificateDataEx" in ei.value.message
+
+    with pytest.raises(IdbError) as ei2:
+        idahelp.require_func("g_data")
+    assert ei2.value.code == protocol.NOT_FOUND
+    assert ei2.value.message == "no function at 'g_data'"
